@@ -1,19 +1,29 @@
-
-
 // Vertex shader
 const vertexShaderSource = `
 attribute vec3 vertex;
-attribute vec2 tex;
+attribute vec3 normal;
+attribute vec3 tangent;
+attribute vec2 texCoord;
+
 uniform mat4 ModelViewProjectionMatrix;
 uniform mat4 ModelViewMatrix;
+uniform mat3 NormalMatrix;
 
+varying vec3 vPositionEye;
+varying vec3 vNormalEye;
+varying vec3 vTangentEye;
 varying vec2 vTexCoord;
 
 void main() {
-    
-    vTexCoord = tex;
+    // Transform vertex position, normal, and tangent into eye (ModelView) space
+    vec4 posEye = ModelViewMatrix * vec4(vertex, 1.0);
+    vPositionEye = posEye.xyz;
 
-    gl_Position = ModelViewProjectionMatrix * vec4(vertex,1.0);
+    vNormalEye  = normalize(NormalMatrix * normal);
+    vTangentEye = normalize(NormalMatrix * tangent);
+    vTexCoord   = texCoord;
+
+    gl_Position = ModelViewProjectionMatrix * vec4(vertex, 1.0);
 }`;
 
 
@@ -25,12 +35,69 @@ const fragmentShaderSource = `
    precision mediump float;
 #endif
 
-uniform vec4 color;
-uniform sampler2D iTMU0;
-uniform sampler2D iTMU1;
+uniform vec3 lightPosition; // Already transformed by ModelViewMatrix on CPU
+uniform sampler2D uDiffuseMap;
+uniform sampler2D uSpecularMap;
+uniform sampler2D uNormalMap;
 
+varying vec3 vPositionEye;
+varying vec3 vNormalEye;
+varying vec3 vTangentEye;
 varying vec2 vTexCoord;
 
 void main() {
-    gl_FragColor = /*color + */ texture2D(iTMU0, vTexCoord)*0.5 + texture2D(iTMU1, vTexCoord)*0.5;
-}`;
+    // Interpolated normal (must be re-normalized after rasterization)
+    vec3 geomN = normalize(vNormalEye);
+    if (!gl_FrontFacing) {
+        geomN = -geomN; // Ensure back-facing triangles shade properly on open surfaces
+    }
+
+    // Gram-Schmidt orthogonalization giving priority to TANGENT (T)
+    vec3 T = normalize(vTangentEye);
+    vec3 N_ortho = normalize(geomN - dot(geomN, T) * T);
+    vec3 B = cross(N_ortho, T);
+
+    // TBN matrix transforms from tangent space to eye space
+    mat3 TBN = mat3(T, B, N_ortho);
+
+    // Unpack normal map from [0, 1] to [-1, 1] and transform to eye space
+    vec3 tangentNormal = texture2D(uNormalMap, vTexCoord).xyz * 2.0 - 1.0;
+    vec3 N = normalize(TBN * tangentNormal);
+
+    // Sample diffuse and specular textures
+    vec4 diffuseTexel  = texture2D(uDiffuseMap, vTexCoord);
+    vec3 specularTexel = texture2D(uSpecularMap, vTexCoord).rgb;
+
+    // Light direction vector L from surface point to light source
+    vec3 L = normalize(lightPosition - vPositionEye);
+
+    // Global viewer direction hint: (0, 0, 1)
+    vec3 V = vec3(0.0, 0.0, 1.0);
+
+    // Reflection vector R
+    vec3 R = reflect(-L, N);
+
+    // Hardcoded light intensities and material properties
+    vec3 ambientLight  = vec3(0.25, 0.25, 0.25);
+    vec3 diffuseLight  = vec3(0.85, 0.85, 0.85);
+    vec3 specularLight = vec3(1.0, 1.0, 1.0);
+    float shininess    = 32.0;
+
+    // Ambient component modulated by diffuse texture
+    vec3 ambient = ambientLight * diffuseTexel.rgb;
+
+    // Diffuse component modulated by diffuse texture
+    float diff = max(dot(N, L), 0.0);
+    vec3 diffuse = diffuseLight * diffuseTexel.rgb * diff;
+
+    // Specular component modulated by specular texture
+    float spec = 0.0;
+    if (diff > 0.0) {
+        spec = pow(max(dot(R, V), 0.0), shininess);
+    }
+    vec3 specular = specularLight * specularTexel * spec;
+
+    // Total illumination: I_rgb = Ambient + Diffuse + Specular
+    vec3 I_rgb = ambient + diffuse + specular;
+    gl_FragColor = vec4(I_rgb, diffuseTexel.a);
+}`
