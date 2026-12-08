@@ -9,19 +9,23 @@ uniform mat4 ModelViewProjectionMatrix;
 uniform mat4 ModelViewMatrix;
 uniform mat3 NormalMatrix;
 
+uniform vec2 uTexPivot;
+uniform float uTexScale;
+
 varying vec3 vPositionEye;
 varying vec3 vNormalEye;
 varying vec3 vTangentEye;
 varying vec2 vTexCoord;
 
 void main() {
-    // Transform vertex position, normal, and tangent into eye (ModelView) space
     vec4 posEye = ModelViewMatrix * vec4(vertex, 1.0);
     vPositionEye = posEye.xyz;
 
     vNormalEye  = normalize(NormalMatrix * normal);
     vTangentEye = normalize(NormalMatrix * tangent);
-    vTexCoord   = texCoord;
+
+    // Scale texture coordinates around the user-specified (u, v) pivot point
+    vTexCoord = uTexPivot + (texCoord - uTexPivot) * uTexScale;
 
     gl_Position = ModelViewProjectionMatrix * vec4(vertex, 1.0);
 }`;
@@ -35,10 +39,11 @@ const fragmentShaderSource = `
    precision mediump float;
 #endif
 
-uniform vec3 lightPosition; // Already transformed by ModelViewMatrix on CPU
+uniform vec3 lightPosition;
 uniform sampler2D uDiffuseMap;
 uniform sampler2D uSpecularMap;
 uniform sampler2D uNormalMap;
+uniform float uIsMarker;
 
 varying vec3 vPositionEye;
 varying vec3 vNormalEye;
@@ -46,10 +51,16 @@ varying vec3 vTangentEye;
 varying vec2 vTexCoord;
 
 void main() {
-    // Interpolated normal (must be re-normalized after rasterization)
+    // Render bright yellow marker for the current (u, v) pivot point
+    if (uIsMarker > 0.5) {
+        gl_FragColor = vec4(1.0, 0.9, 0.1, 1.0);
+        return;
+    }
+
+    // Re-normalize interpolated geometric normal
     vec3 geomN = normalize(vNormalEye);
     if (!gl_FrontFacing) {
-        geomN = -geomN; // Ensure back-facing triangles shade properly on open surfaces
+        geomN = -geomN;
     }
 
     // Gram-Schmidt orthogonalization giving priority to TANGENT (T)
@@ -68,36 +79,27 @@ void main() {
     vec4 diffuseTexel  = texture2D(uDiffuseMap, vTexCoord);
     vec3 specularTexel = texture2D(uSpecularMap, vTexCoord).rgb;
 
-    // Light direction vector L from surface point to light source
+    // Phong illumination vectors in eye space
     vec3 L = normalize(lightPosition - vPositionEye);
-
-    // Global viewer direction hint: (0, 0, 1)
     vec3 V = vec3(0.0, 0.0, 1.0);
-
-    // Reflection vector R
     vec3 R = reflect(-L, N);
 
-    // Hardcoded light intensities and material properties
     vec3 ambientLight  = vec3(0.25, 0.25, 0.25);
     vec3 diffuseLight  = vec3(0.85, 0.85, 0.85);
     vec3 specularLight = vec3(1.0, 1.0, 1.0);
     float shininess    = 32.0;
 
-    // Ambient component modulated by diffuse texture
     vec3 ambient = ambientLight * diffuseTexel.rgb;
 
-    // Diffuse component modulated by diffuse texture
     float diff = max(dot(N, L), 0.0);
     vec3 diffuse = diffuseLight * diffuseTexel.rgb * diff;
 
-    // Specular component modulated by specular texture
     float spec = 0.0;
     if (diff > 0.0) {
         spec = pow(max(dot(R, V), 0.0), shininess);
     }
     vec3 specular = specularLight * specularTexel * spec;
 
-    // Total illumination: I_rgb = Ambient + Diffuse + Specular
     vec3 I_rgb = ambient + diffuse + specular;
     gl_FragColor = vec4(I_rgb, diffuseTexel.a);
-}`
+}`;

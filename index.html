@@ -19,20 +19,29 @@
 </head>
 <body onload="init()">
 
-<h2>Virich Cyclic Surface — Tangent Priority, Variant 1</h2>
+<h2>Virich Cyclic Surface — Texture Coordinate Scaling (Variant 1)</h2>
 
-<p id="message">Drag your mouse on the surface to rotate it.<br>
-(On a touch screen, you can use your finger.)</p>
+<p id="message">
+    Drag mouse to rotate surface. Use <b>A / D</b> to move pivot along <b>u</b>, <b>W / S</b> along <b>v</b>, and slider (or <b>Q / E</b>) to scale texture around the yellow pivot point.
+</p>
 
 <div class="controls">
     <label>
-        U Granularity: <span id="u-val">36</span>
-        <input type="range" id="u-slider" min="8" max="100" value="36" oninput="updateSurface()">
+        U Granularity: <span id="u-val">40</span>
+        <input type="range" id="u-slider" min="8" max="100" value="40" oninput="updateSurface()">
     </label>
     <label>
-        V Granularity: <span id="v-val">20</span>
-        <input type="range" id="v-slider" min="4" max="100" value="20" oninput="updateSurface()">
+        V Granularity: <span id="v-val">40</span>
+        <input type="range" id="v-slider" min="4" max="100" value="40" oninput="updateSurface()">
     </label>
+    <label>
+        Texture Scale: <span id="scale-val">2.00</span>
+        <input type="range" id="scale-slider" min="0.2" max="6.0" step="0.05" value="2.0" oninput="updateTexScale()">
+    </label>
+</div>
+
+<div class="status">
+    Pivot (u, v): (<span id="u-pivot-val">0.50</span>, <span id="v-pivot-val">0.50</span>)
 </div>
 
 <div id="canvas-holder">

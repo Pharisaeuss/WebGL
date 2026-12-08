@@ -3,15 +3,28 @@
 let gl;                         // The webgl context.
 let surface;                    // A surface model
 let shProgram;                  // A shader program
-let spaceball;                  // A SimpleRotator object that lets the user rotate the view by mouse.
+let spaceball;                  // A TrackballRotator object
 let lightAngle = 0.0;           // Angle for circular light motion
 
 let diffuseTexture;
 let specularTexture;
 let normalTexture;
 
+// Texture scaling state (Variant 1 = odd -> scaling around user-specified (u, v) pivot)
+let uPivot = 0.5;
+let vPivot = 0.5;
+let texScale = 2.0;
+
+// Buffers for the 3D pivot point marker on the surface
+let markerVertexBuffer;
+let markerIndexBuffer;
+
 function deg2rad(angle) {
     return angle * Math.PI / 180;
+}
+
+function wrap01(val) {
+    return ((val % 1.0) + 1.0) % 1.0;
 }
 
 // Multiply a 4x4 column-major matrix by a 3D point [x, y, z]
@@ -52,19 +65,65 @@ function ShaderProgram(name, program) {
     this.iSpecularMap = -1;
     this.iNormalMap = -1;
 
+    this.iTexPivot = -1;
+    this.iTexScale = -1;
+    this.iIsMarker = -1;
+
     this.Use = function() {
         gl.useProgram(this.prog);
     };
+}
+
+function initMarkerBuffers() {
+    markerVertexBuffer = gl.createBuffer();
+    markerIndexBuffer = gl.createBuffer();
+
+    const indices = new Uint16Array([
+        0, 2, 4,  0, 4, 3,  0, 3, 5,  0, 5, 2,
+        1, 4, 2,  1, 3, 4,  1, 5, 3,  1, 2, 5
+    ]);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, markerIndexBuffer);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+}
+
+function drawPivotMarker() {
+    const t = uPivot * 2.0 * Math.PI;
+    const v = vPivot * 2.0 * Math.PI;
+    const c = surface.evaluateSurface(t, v);
+    const r = 0.025;
+
+    const verts = new Float32Array([
+        c[0],     c[1] + r, c[2],
+        c[0],     c[1] - r, c[2],
+        c[0] + r, c[1],     c[2],
+        c[0] - r, c[1],     c[2],
+        c[0],     c[1],     c[2] + r,
+        c[0],     c[1],     c[2] - r
+    ]);
+
+    gl.uniform1f(shProgram.iIsMarker, 1.0);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, markerVertexBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+    gl.vertexAttribPointer(shProgram.iAttribVertex, 3, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(shProgram.iAttribVertex);
+
+    // Disable unused attributes while drawing marker
+    gl.disableVertexAttribArray(shProgram.iAttribNormal);
+    gl.disableVertexAttribArray(shProgram.iAttribTangent);
+    gl.disableVertexAttribArray(shProgram.iAttribTexCoord);
+
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, markerIndexBuffer);
+    gl.drawElements(gl.TRIANGLES, 24, gl.UNSIGNED_SHORT, 0);
+
+    gl.uniform1f(shProgram.iIsMarker, 0.0);
 }
 
 function draw() {
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    /* Set the values of the projection transformation */
     let projection = m4.perspective(Math.PI / 8, 1, 8, 12);
-
-    /* Get the view matrix from the SimpleRotator object. */
     let modelView = spaceball.getViewMatrix();
 
     let rotateToPointZero = m4.axisRotation([0.707, 0.707, 0], 0.7);
@@ -73,7 +132,6 @@ function draw() {
     let matAccum0 = m4.multiply(rotateToPointZero, modelView);
     let matAccum1 = m4.multiply(translateToPointZero, matAccum0);
 
-    /* Multiply the projection matrix times the modelview matrix */
     let modelViewProjection = m4.multiply(projection, matAccum1);
     let normalMatrix = extractNormalMatrix(matAccum1);
 
@@ -91,6 +149,11 @@ function draw() {
     let lightEye = transformPoint(matAccum1, lightWorld);
     gl.uniform3fv(shProgram.iLightPosition, lightEye);
 
+    /* Texture scaling uniforms */
+    gl.uniform2f(shProgram.iTexPivot, uPivot, vPivot);
+    gl.uniform1f(shProgram.iTexScale, texScale);
+    gl.uniform1f(shProgram.iIsMarker, 0.0);
+
     /* Bind Diffuse, Specular, and Normal textures */
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, diffuseTexture);
@@ -105,12 +168,33 @@ function draw() {
     gl.uniform1i(shProgram.iNormalMap, 2);
 
     surface.Draw();
+    drawPivotMarker();
 }
 
 function animate() {
     lightAngle += 0.02;
     draw();
     requestAnimationFrame(animate);
+}
+
+function updateUIReadout() {
+    const uPivotEl = document.getElementById("u-pivot-val");
+    const vPivotEl = document.getElementById("v-pivot-val");
+    const scaleEl  = document.getElementById("scale-val");
+    const scaleSlider = document.getElementById("scale-slider");
+
+    if (uPivotEl) uPivotEl.textContent = uPivot.toFixed(2);
+    if (vPivotEl) vPivotEl.textContent = vPivot.toFixed(2);
+    if (scaleEl)  scaleEl.textContent  = texScale.toFixed(2);
+    if (scaleSlider) scaleSlider.value = texScale;
+}
+
+function updateTexScale() {
+    const scaleSlider = document.getElementById("scale-slider");
+    if (scaleSlider) {
+        texScale = parseFloat(scaleSlider.value);
+        updateUIReadout();
+    }
 }
 
 function updateSurface() {
@@ -128,11 +212,46 @@ function updateSurface() {
     surface.CreateSurfaceData(uSteps, vSteps);
 }
 
-/* Initialize the WebGL context. Called from init() */
+function handleKeyDown(e) {
+    const uvStep = 0.025;
+    const scaleStep = 0.15;
+    let handled = true;
+
+    switch (e.code) {
+        case "KeyA":
+            uPivot = wrap01(uPivot - uvStep);
+            break;
+        case "KeyD":
+            uPivot = wrap01(uPivot + uvStep);
+            break;
+        case "KeyW":
+            vPivot = wrap01(vPivot + uvStep);
+            break;
+        case "KeyS":
+            vPivot = wrap01(vPivot - uvStep);
+            break;
+        case "KeyQ":
+        case "Minus":
+            texScale = Math.max(0.2, +(texScale - scaleStep).toFixed(2));
+            break;
+        case "KeyE":
+        case "Equal":
+            texScale = Math.min(6.0, +(texScale + scaleStep).toFixed(2));
+            break;
+        default:
+            handled = false;
+    }
+
+    if (handled) {
+        e.preventDefault();
+        updateUIReadout();
+    }
+}
+
 function initGL() {
     let prog = createProgram(gl, vertexShaderSource, fragmentShaderSource);
 
-    shProgram = new ShaderProgram('TexturedPhong', prog);
+    shProgram = new ShaderProgram('TexturedPhongScale', prog);
     shProgram.Use();
 
     shProgram.iAttribVertex              = gl.getAttribLocation(prog, "vertex");
@@ -146,13 +265,19 @@ function initGL() {
     shProgram.iDiffuseMap                = gl.getUniformLocation(prog, "uDiffuseMap");
     shProgram.iSpecularMap               = gl.getUniformLocation(prog, "uSpecularMap");
     shProgram.iNormalMap                 = gl.getUniformLocation(prog, "uNormalMap");
+    shProgram.iTexPivot                  = gl.getUniformLocation(prog, "uTexPivot");
+    shProgram.iTexScale                  = gl.getUniformLocation(prog, "uTexScale");
+    shProgram.iIsMarker                  = gl.getUniformLocation(prog, "uIsMarker");
 
     diffuseTexture  = LoadTexture('./textures/diffuse.png',  [180, 180, 180, 255]);
     specularTexture = LoadTexture('./textures/specular.png', [255, 255, 255, 255]);
     normalTexture   = LoadTexture('./textures/normal.png',   [128, 128, 255, 255]);
 
+    initMarkerBuffers();
+
     surface = new Model('Virich Cyclic Surface');
     updateSurface();
+    updateUIReadout();
 
     gl.enable(gl.DEPTH_TEST);
 }
@@ -203,6 +328,7 @@ function init() {
         return;
     }
 
+    window.addEventListener("keydown", handleKeyDown);
     spaceball = new TrackballRotator(canvas, draw, 0);
     animate();
 }

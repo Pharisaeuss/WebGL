@@ -53,7 +53,7 @@ function Model(name) {
     this.iIndexBuffer = gl.createBuffer();
     this.count = 0;
 
-    // Parametric equations for the Virich Cyclic Surface (from PA#1)
+    // Parametric equations for the Virich Cyclic Surface
     this.evaluateSurface = function(t, v) {
         const a = 1.5;
         const b = 3.0;
@@ -124,7 +124,7 @@ function Model(name) {
         gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0);
     };
 
-    // Generates indexed triangle mesh, Area-Weighted Normals, Tangents, and UVs
+    // Generates indexed triangle mesh, Area-Weighted Normals, Tangents, and [0, 1] UVs
     this.CreateSurfaceData = function(uSteps = 40, vSteps = 40) {
         let vertices = [];
         let triangles = [];
@@ -134,12 +134,9 @@ function Model(name) {
         const vMin = 0.0;
         const vMax = 2.0 * Math.PI;
 
-        const uTile = 2.0;
-        const vTile = 2.0;
-
         let rowStride = uSteps + 1;
 
-        // 1. Evaluate vertices and UVs over (u, v) = (t, v) grid
+        // 1. Evaluate vertices and normalized [0, 1] UVs over (t, v) grid
         for (let j = 0; j <= vSteps; j++) {
             const vFrac = j / vSteps;
             const v = vMin + vFrac * (vMax - vMin);
@@ -147,7 +144,7 @@ function Model(name) {
                 const uFrac = i / uSteps;
                 const t = tMin + uFrac * (tMax - tMin);
                 const pt = this.evaluateSurface(t, v);
-                vertices.push(new Vertex(pt, [uFrac * uTile, vFrac * vTile]));
+                vertices.push(new Vertex(pt, [uFrac, vFrac]));
             }
         }
 
@@ -232,7 +229,7 @@ function Model(name) {
             accumTangents.push([tx, ty, tz]);
         }
 
-        // Stitch periodic boundaries (t = 0 == 2*PI and v = 0 == 2*PI) so normals & tangents are seamless
+        // Stitch periodic boundaries (t = 0 == 2*PI and v = 0 == 2*PI)
         for (let j = 0; j <= vSteps; j++) {
             let leftIdx = j * rowStride + 0;
             let rightIdx = j * rowStride + uSteps;
